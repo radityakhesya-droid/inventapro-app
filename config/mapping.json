@@ -1,0 +1,42 @@
+{
+  "products_wh_to_ec": {
+    "match_by": "sku",
+    "fields": {
+      "inventory_stock": "stock",
+      "stock": "stock",
+      "price": "sell_price"
+    },
+    "defaults": {
+      "sync_status": "Sinkron"
+    }
+  },
+  "orders_ec_to_wh": {
+    "match_by": {
+      "source": "order_code",
+      "target": "code"
+    },
+    "fields": {
+      "code": "order_code",
+      "order_date": "order_date",
+      "total": "total_amount",
+      "status": "status"
+    }
+  },
+  "status_ec_to_wh": {
+    "Menunggu Pembayaran": "Pending",
+    "Pending": "Pending",
+    "Diproses": "Diproses",
+    "Dikemas": "Dikemas",
+    "Dikirim": "Dikirim",
+    "Selesai": "Selesai",
+    "Dibatalkan": "Dibatalkan"
+  },
+  "status_wh_to_ec": {
+    "Pending": "Menunggu Pembayaran",
+    "Diproses": "Diproses",
+    "Dikemas": "Dikemas",
+    "Dikirim": "Dikirim",
+    "Selesai": "Selesai",
+    "Dibatalkan": "Dibatalkan"
+  }
+}

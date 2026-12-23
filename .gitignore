@@ -1,0 +1,15 @@
+# Environment & secrets
+.env
+.env.*
+*.env
+
+# File tes / debug sensitif
+_probe_tenancy.php
+supabase/migrate.php
+
+# File sementara & sampah
+*.bak
+*.log
+*.zip
+.DS_Store
+Thumbs.db

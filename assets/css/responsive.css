@@ -1,0 +1,60 @@
+/* Tablet */
+@media (max-width: 1180px) {
+    .dashboard-top-grid { grid-template-columns: 1fr; }
+    .main-content > .stats-grid-4 { grid-template-columns: repeat(2, 1fr); }
+    .top-products-grid { grid-template-columns: repeat(2, 1fr); }
+    .dashboard-mid-grid,
+    .reports-charts-grid,
+    .settings-grid { grid-template-columns: 1fr; }
+    .category-cards-grid,
+    .channel-cards-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* Mobile & Small Tablet */
+@media (max-width: 900px) {
+    .sidebar {
+        transform: translateX(-100%);
+        width: 268px;
+    }
+    .sidebar.mobile-open { transform: translateX(0); }
+    .sidebar-close-btn { display: grid; place-items: center; }
+
+    .main-wrapper,
+    .app-wrapper.sidebar-collapsed .main-wrapper {
+        margin-left: 0;
+    }
+
+    .top-navbar { padding: 0 16px; }
+    .breadcrumb,
+    .profile-meta,
+    .search-kbd { display: none; }
+    .navbar-center { max-width: none; }
+
+    .main-content { padding: 18px 16px; }
+    .app-footer { padding: 14px 16px; }
+}
+
+@media (max-width: 640px) {
+    .stats-grid-4,
+    .main-content > .stats-grid-4,
+    .stats-grid-3,
+    .top-products-grid,
+    .product-overview-body,
+    .form-grid,
+    .detail-grid,
+    .detail-specs,
+    .category-cards-grid,
+    .channel-cards-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .page-title { font-size: 20px; }
+    .page-actions { width: 100%; }
+    .page-actions .btn,
+    .date-pill { flex: 1; justify-content: center; }
+
+    .global-search input { padding-right: 12px; }
+    .dropdown-notif { width: calc(100vw - 32px); right: -56px; }
+
+    .toast-container { left: 16px; right: 16px; max-width: none; }
+}
