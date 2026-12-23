@@ -152,8 +152,8 @@ include __DIR__ . '/components/stat-card.php';
             <tbody>
                 <?php foreach ($customers as $c): ?>
                 <tr>
-                    <td><strong><?= htmlspecialchars($c['name'], ENT_QUOTES, 'UTF-8') ?></strong></td>
-                    <td><?= htmlspecialchars($c['email'], ENT_QUOTES, 'UTF-8') ?></td>
+                    <td><strong><?= htmlspecialchars((string)($c['name'] ?? '-'), ENT_QUOTES, 'UTF-8') ?></strong></td>
+                    <td><?= htmlspecialchars((string)($c['email'] ?? '-'), ENT_QUOTES, 'UTF-8') ?></td>
                     <td><?= $c['orders'] ?> Order</td>
                     <td><strong><?= $c['spent'] ?></strong></td>
                     <td><span class="badge <?= $c['tier'] === 'VIP' ? 'badge-cream' : 'badge-info' ?>"><?= $c['tier'] ?></span></td>
