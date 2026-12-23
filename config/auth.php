@@ -1,13 +1,11 @@
 <?php
 /**
- * InventaPro — Authentication (PHP sessions + password hashing)
+ * InventaPro — Authentication (Signed HttpOnly Cookie + PHP Session fallback)
  * config/auth.php
  * ============================================================================
- * Simple, server-side session auth backed by the `users` table (see
- * supabase/migrations/002_auth_users.sql). Credentials are handled entirely
- * server-side: passwords are hashed with password_hash() (bcrypt) and verified
- * with password_verify(). No credential material is ever echoed to the browser
- * or stored client-side beyond the PHP session id cookie.
+ * Compatible with Vercel serverless functions where PHP /tmp sessions are not
+ * shared across instances. Auth state is stored in an HMAC-SHA256 signed
+ * HttpOnly cookie backed by the `users` table in Supabase.
  * ============================================================================
  */
 
@@ -19,12 +17,106 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+const AUTH_COOKIE_NAME = 'inventapro_auth';
+const AUTH_CSRF_COOKIE = 'inventapro_csrf';
+const AUTH_COOKIE_TTL  = 60 * 60 * 24 * 7; // 7 hari
+
+/** Secret key for HMAC signing (uses Vercel env vars). */
+function auth_secret(): string
+{
+    foreach (['AUTH_SECRET', 'INTEGRATION_API_TOKEN', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_KEY'] as $k) {
+        $v = getenv($k);
+        if ($v !== false && trim($v) !== '') {
+            return trim($v);
+        }
+        if (isset($_ENV[$k]) && trim((string) $_ENV[$k]) !== '') {
+            return trim((string) $_ENV[$k]);
+        }
+    }
+    return hash('sha256', __DIR__ . '|inventapro-fallback-secret');
+}
+
+function auth_is_https(): bool
+{
+    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+        return true;
+    }
+    if (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string) $_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https') {
+        return true;
+    }
+    return false;
+}
+
+function auth_set_cookie(string $name, string $value, int $expires): void
+{
+    setcookie($name, $value, [
+        'expires'  => $expires,
+        'path'     => '/',
+        'secure'   => auth_is_https(),
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+function auth_encode_user(array $user): string
+{
+    $payload = [
+        'id'    => (int) $user['id'],
+        'name'  => (string) $user['name'],
+        'email' => (string) $user['email'],
+        'role'  => (string) $user['role'],
+        'exp'   => time() + AUTH_COOKIE_TTL,
+    ];
+    $b64 = rtrim(strtr(base64_encode(json_encode($payload, JSON_UNESCAPED_UNICODE)), '+/', '-_'), '=');
+    $sig = hash_hmac('sha256', $b64, auth_secret());
+    return $b64 . '.' . $sig;
+}
+
+function auth_decode_cookie(string $token): ?array
+{
+    $parts = explode('.', $token, 2);
+    if (count($parts) !== 2) {
+        return null;
+    }
+    [$b64, $sig] = $parts;
+    $expected = hash_hmac('sha256', $b64, auth_secret());
+    if (!hash_equals($expected, $sig)) {
+        return null;
+    }
+    $padded = strtr($b64, '-_', '+/');
+    $mod = strlen($padded) % 4;
+    if ($mod > 0) {
+        $padded .= str_repeat('=', 4 - $mod);
+    }
+    $decoded = json_decode((string) base64_decode($padded), true);
+    if (!is_array($decoded) || empty($decoded['id']) || empty($decoded['exp'])) {
+        return null;
+    }
+    if ((int) $decoded['exp'] < time()) {
+        return null;
+    }
+    return [
+        'id'    => (int) $decoded['id'],
+        'name'  => (string) ($decoded['name'] ?? ''),
+        'email' => (string) ($decoded['email'] ?? ''),
+        'role'  => (string) ($decoded['role'] ?? 'staff'),
+    ];
+}
+
 /** Currently logged-in user (assoc array) or null. */
 function auth_user(): ?array
 {
-    return (isset($_SESSION['user']) && is_array($_SESSION['user']))
-        ? $_SESSION['user']
-        : null;
+    if (isset($_SESSION['user']) && is_array($_SESSION['user']) && !empty($_SESSION['user']['id'])) {
+        return $_SESSION['user'];
+    }
+    if (!empty($_COOKIE[AUTH_COOKIE_NAME])) {
+        $user = auth_decode_cookie((string) $_COOKIE[AUTH_COOKIE_NAME]);
+        if ($user !== null) {
+            $_SESSION['user'] = $user;
+            return $user;
+        }
+    }
+    return null;
 }
 
 function auth_is_logged_in(): bool
@@ -64,19 +156,31 @@ function auth_initials(string $name): string
     return mb_strtoupper($out, 'UTF-8');
 }
 
-/** CSRF token (stateful, session-bound). */
+/** CSRF token (persisted in both session and HttpOnly cookie for serverless). */
 function auth_csrf_token(): string
 {
-    if (empty($_SESSION['csrf'])) {
-        $_SESSION['csrf'] = bin2hex(random_bytes(32));
+    if (!empty($_SESSION['csrf'])) {
+        return (string) $_SESSION['csrf'];
     }
-    return $_SESSION['csrf'];
+    if (!empty($_COOKIE[AUTH_CSRF_COOKIE])) {
+        $tok = (string) $_COOKIE[AUTH_CSRF_COOKIE];
+        $_SESSION['csrf'] = $tok;
+        return $tok;
+    }
+    $tok = bin2hex(random_bytes(32));
+    $_SESSION['csrf'] = $tok;
+    auth_set_cookie(AUTH_CSRF_COOKIE, $tok, time() + AUTH_COOKIE_TTL);
+    return $tok;
 }
 
 /** Constant-time CSRF verification. */
 function auth_csrf_verify(?string $token): bool
 {
-    return is_string($token) && $token !== '' && hash_equals($_SESSION['csrf'] ?? '', $token);
+    if (!is_string($token) || $token === '') {
+        return false;
+    }
+    $expected = $_SESSION['csrf'] ?? ($_COOKIE[AUTH_CSRF_COOKIE] ?? '');
+    return $expected !== '' && hash_equals((string) $expected, $token);
 }
 
 /** Cari user by email (case-insensitive). Returns row assoc or null. */
@@ -95,16 +199,17 @@ function auth_login(string $email, string $password): array
     }
     $user = auth_find_user_by_email($email);
     if ($user === null || !password_verify($password, (string) $user['password_hash'])) {
-        // Same message for both cases so we don't leak which emails exist.
         return ['ok' => false, 'error' => 'Email atau kata sandi salah.'];
     }
     session_regenerate_id(true);
-    $_SESSION['user'] = [
+    $userData = [
         'id'    => (int) $user['id'],
         'name'  => (string) $user['name'],
         'email' => (string) $user['email'],
         'role'  => (string) $user['role'],
     ];
+    $_SESSION['user'] = $userData;
+    auth_set_cookie(AUTH_COOKIE_NAME, auth_encode_user($userData), time() + AUTH_COOKIE_TTL);
     return ['ok' => true];
 }
 
@@ -130,8 +235,6 @@ function auth_register(string $name, string $email, string $password): array
         return ['ok' => false, 'error' => 'Email sudah terdaftar.'];
     }
 
-    // First registered user becomes admin; later ones default to staff so a
-    // public registration form can't mint additional admin accounts.
     $isFirst = true;
     $countRes = supabase_query('SELECT count(*) AS n FROM users');
     if ($countRes && isset($countRes['rows'][0]['n'])) {
@@ -151,10 +254,12 @@ function auth_register(string $name, string $email, string $password): array
     return auth_login($email, $password);
 }
 
-/** Destroy the session and its cookie. */
+/** Destroy the session and its cookies. */
 function auth_logout(): void
 {
     $_SESSION = [];
+    auth_set_cookie(AUTH_COOKIE_NAME, '', time() - 42000);
+    auth_set_cookie(AUTH_CSRF_COOKIE, '', time() - 42000);
     if (ini_get('session.use_cookies')) {
         $p = session_get_cookie_params();
         setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
